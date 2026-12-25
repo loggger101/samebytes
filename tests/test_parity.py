@@ -16,7 +16,7 @@ def now():
 
 def test_collect_has_every_probe(now):
     """The probe set a reference file is keyed by."""
-    assert set(now) == {"libm", "numpy", "csv", "pandas", "spawn", "host"}
+    assert set(now) == {"libm", "numpy", "csv", "parse", "pandas", "spawn", "host"}
     assert now["csv"]["crlf"] is True and now["csv"]["float_round_trip"] is True
     assert now["spawn"]["ok"] is True, now["spawn"]
 
@@ -34,6 +34,7 @@ def test_probe_grids_are_pinned(monkeypatch):
     monkeypatch.setattr(parity, "_grid", lambda *a: calls.append(a) or real(*a))
     parity.probe_libm()
     parity.probe_numpy()
+    parity.probe_parse()
     monkeypatch.setattr(parity, "_grid", real)
     grids = {
         (0.05, 8.0, 512): "438c72aef619a2ef",
@@ -43,6 +44,8 @@ def test_probe_grids_are_pinned(monkeypatch):
         (0.1, 1e6, 512): "d0af3677bc4a88ea",
         (-2.0, 35.0, 512): "6a89a5088c755f43",
         (100.0, 20000.0, 512): "7f3e28d1c86c71de",
+        (0.001, 1.0, 512): "0433b8c9aca076ca",
+        (1.0, 50000.0, 512): "e4748558bb4b2ba8",
     }
     assert sorted(set(calls)) == sorted(grids)
     got = {k: parity._hash_floats(parity._grid(*k)) for k in grids}
@@ -97,6 +100,63 @@ def test_csv_or_spawn_difference_is_broken(now, capsys):
     """The two things a project controls: a difference there is a defect."""
     rc, out = _report(now, _with(now, "csv.crlf", False), capsys)
     assert rc == 1 and "BROKEN" in out
+
+
+# `probe_parse` before pandas 3.1 and from it: Windows and Linux, x86-64 and
+# arm64 alike.  An arm64 Mac's build of the old reader rounds a third way.
+OLD_READER, ROUNDED = "bac3a8fa46a92f50", "e66e8154b461d237"
+OLD_READER_ON_AN_ARM_MAC = "a4fc970df2f7085a"
+
+
+def test_the_default_reader_is_one_of_those_recorded(now):
+    """What each generation of pandas makes of the text, so another is noticed."""
+    import platform
+
+    import pandas as pd
+    want = ROUNDED
+    if tuple(map(int, pd.__version__.split(".")[:2])) < (3, 1):
+        arm_mac = (platform.system(), platform.machine()) == ("Darwin", "arm64")
+        want = OLD_READER_ON_AN_ARM_MAC if arm_mac else OLD_READER
+    assert now["parse"]["default"] == want
+
+
+@pytest.mark.filterwarnings("ignore:The 'float_precision'")
+def test_the_probe_tells_a_correctly_rounded_reader(monkeypatch):
+    """pandas 3.1's reader, on any pandas, gives the correctly rounded hash."""
+    import functools
+
+    import pandas as pd
+    monkeypatch.setattr(pd, "read_csv", functools.partial(
+        pd.read_csv, float_precision="round_trip"))
+    assert parity.probe_parse()["default"] == ROUNDED
+    text = parity._grid(0.001, 1.0, 512) + parity._grid(1.0, 50000.0, 512)
+    assert parity._hash_floats(text) == ROUNDED != OLD_READER
+
+
+def test_another_decimal_reader_moves_floats_and_says_the_remedy(now, capsys):
+    """Its own bucket: not a defect, not the dtype one that says no float moves."""
+    ref = _with(_with(now, "parse.default", "0" * 16), "host.pandas", "9.9.9")
+    rc, out = _report(now, ref, capsys)
+    assert rc == 1 and "READS DECIMALS DIFFERENTLY" in out
+    assert "recorded with (9.9.9)" in out and "tolerance" not in out
+    assert "BROKEN" not in out and "moves no float" not in out
+
+
+def test_the_same_pandas_reading_otherwise_is_the_hosts(now, capsys):
+    """An arm64 Mac: installing the pandas it already has is no remedy."""
+    rc, out = _report(now, _with(now, "parse.default", "0" * 16), capsys)
+    assert rc == 1 and "READS DECIMALS DIFFERENTLY" in out
+    assert "install the pandas" not in out and "with a tolerance" in out
+
+
+def test_a_probe_the_reference_lacks_is_never_a_match(now, capsys):
+    """A reference from before a probe: named, with how to re-record, and exit 1."""
+    ref = copy.deepcopy(now)
+    del ref["parse"]
+    rc, out = _report(now, ref, capsys, {"record": "py platform_check.py --record"})
+    assert rc == 1 and "ALL PROBES MATCH" not in out and "BROKEN" not in out
+    assert "OLDER THAN THESE PROBES" in out and "not in the reference" in out
+    assert "(py platform_check.py --record)" in out
 
 
 def test_host_facts_are_never_compared(now, capsys):

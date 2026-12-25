@@ -22,4 +22,4 @@ keeping its own drifting copy:
            quiet import, one version, a help comment on every config
            field), and what help does each field carry?
 """
-__version__ = "0.5.0"
+__version__ = "0.6.0"

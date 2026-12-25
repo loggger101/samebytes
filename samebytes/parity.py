@@ -7,9 +7,9 @@ its worker pool asks for `spawn` explicitly.
 
 What does NOT travel is BIT-IDENTITY, and that project depends on it: every
 release is argued from a cell hash, and a 20-cell campaign is
-26 hours of work whose value is that it can be compared to one.  Two things
+26 hours of work whose value is that it can be compared to one.  Three things
 can break that comparison without anything being wrong with the model, and
-both are silent:
+all are silent:
 
   1. `pandas.to_csv` defaults `lineterminator` to `os.linesep`.  A catalog
      written on Linux is LF where every committed hash was taken over CRLF, so
@@ -26,6 +26,13 @@ both are silent:
      `np.power(10.0, -H / 5.0)`, so a one-ULP difference there reaches the
      ranking.  This one CANNOT be fixed, only measured, which is what this
      file is for.
+
+  3. `pandas.read_csv` with no `float_precision` read some decimals off in
+     the last bits until pandas 3.1, which reads every one correctly rounded.
+     A pipeline that loads its tables that way gets other inputs from the
+     same file, so other results: 60 columns of an economicspace cell, by at
+     most 5e-13.  The remedy is the pandas the numbers were measured with,
+     except on an arm64 Mac, whose build of the old reader rounds a third way.
 
 The probe ARGUMENT RANGES are that model's own (see each probe), and they are
 kept exactly as recorded: a reference file is only comparable with the probe
@@ -204,6 +211,30 @@ def probe_csv() -> dict:
     }
 
 
+def probe_parse() -> dict:
+    """What `pandas.read_csv` makes of a decimal when nobody says how.
+
+    `probe_csv` reads with the round-trip parser, on which every version
+    agrees, so it passed a pandas 3.1 host whose every default read had
+    changed (economicspace, 2026-12-25).  A pipeline's own loader takes the
+    default: it is deterministic within a version, and `read_exact` would move
+    its numbers.
+
+    The text is `repr` of two pinned grids, up to 17 digits a value, over the
+    size of a fraction and of a price.  On pandas before 3.1 a quarter of them
+    (268 of 1,024) come back off, mostly by one unit in the last place and at
+    worst by 202, on a small value: 3e-14 of it.  Windows and Linux agree on
+    all of them, x86-64 and arm64 alike; an arm64 Mac does not (measured on
+    pandas 3.0.5, 2026-12-25).
+    """
+    import io as _io
+
+    import pandas as pd
+    text = [repr(x) for x in _grid(0.001, 1.0, 512) + _grid(1.0, 50000.0, 512)]
+    back = pd.read_csv(_io.StringIO("x\n" + "\n".join(text) + "\n"))["x"]
+    return {"default": _hash_floats(back.tolist())}
+
+
 def probe_pandas_dtypes() -> dict:
     """The dtype contract, which is the half `probe_csv` cannot see.
 
@@ -315,6 +346,7 @@ def collect() -> dict:
         "libm": probe_libm(),
         "numpy": probe_numpy(),
         "csv": probe_csv(),
+        "parse": probe_parse(),
         "pandas": probe_pandas_dtypes(),
         "spawn": probe_spawn(),
         "host": host_facts(),
@@ -342,7 +374,7 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
     `hints` overrides any of `HINTS`, the project-specific phrases printed in
     the advice.
 
-    Groups the result FOUR ways, because the four have different remedies:
+    Groups the result SIX ways, because the six have different remedies:
 
       csv.* / spawn.*   a BUG to fix.  These are the two things a project
                         controls: the line terminator pinned in every CSV
@@ -352,11 +384,20 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
       libm.* / numpy.*  a property of the host's math library that no edit
                         will change.  Cell hashes stop being comparable
                         ACROSS hosts; within one host they stay exact.
+      parse.*           how the installed pandas reads a decimal.  It MOVES
+                        FLOATS, so hashes stop being comparable, and unlike
+                        libm it usually has a remedy: install the pandas the
+                        reference was recorded with.  When that is the one
+                        installed, its build for this machine differs and
+                        there is none.
       pandas.*          a property of the installed pandas, which no edit
                         here will change either -- but unlike libm it moves
                         no float, so a run can hash MATCH and still behave
                         differently.  See `probe_pandas_dtypes`.
       host.*            expected and informational.
+      not in the reference   a probe newer than the file.  Nothing says this
+                        host matches on it, so it is never a match: re-record
+                        on the reference host.
 
     The pandas bucket was split out of the defect bucket on 2026-09-08:
     `str_dtype` is `object` on pandas 2.x and `str` on 3.0, so a host on the
@@ -368,7 +409,7 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
     """
     h = dict(HINTS, **(hints or {}))
     flat_now, flat_ref = _flatten(now), _flatten(ref)
-    hard, soft, lib = [], [], []
+    hard, soft, lib, parse, new = [], [], [], [], []
 
     for key in sorted(flat_now):
         if key.startswith("host."):
@@ -376,8 +417,12 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
         a, b = flat_now[key], flat_ref.get(key, "<absent>")
         if a == b:
             continue
-        if key.startswith(("libm.", "numpy.")):
+        if key not in flat_ref:
+            new.append((key, b, a))
+        elif key.startswith(("libm.", "numpy.")):
             soft.append((key, b, a))
+        elif key.startswith("parse."):
+            parse.append((key, b, a))
         elif key.startswith("pandas."):
             lib.append((key, b, a))
         else:
@@ -396,8 +441,9 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
         if key.startswith("host."):
             continue
         a = flat_now[key]
-        same = a == flat_ref.get(key)
-        print("    %-24s %-18s %s" % (key, a, "match" if same else "DIFFER"))
+        said = ("not in the reference" if key not in flat_ref
+                else "match" if a == flat_ref[key] else "DIFFER")
+        print("    %-24s %-18s %s" % (key, a, said))
 
     if hard:
         print("\n  *** BROKEN: these are defects, not host properties ***")
@@ -417,6 +463,33 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
         print("    Re-baseline on this host (%s) and every" % h["rebaseline"])
         print("    comparison WITHIN this host stays exact.")
 
+    if parse:
+        print("\n  *** PANDAS READS DECIMALS DIFFERENTLY ***")
+        for key, want, got in parse:
+            print("    %-24s reference %-18s got %s" % (key, want, got))
+        print("\n    `read_csv` turns the same text into other floats here than on")
+        print("    the reference host.  Code that loads its tables that way starts")
+        print("    from other inputs, so its results move in the last digits and")
+        print("    no recorded hash is reproduced.  Nothing is wrong with the code")
+        print("    or the data.")
+        theirs = ref["host"].get("pandas")
+        if now["host"].get("pandas") != theirs:
+            print("    pandas 3.1 changed its default reader: install the pandas")
+            print("    the reference was recorded with (%s)." % theirs)
+        else:
+            print("    This is the pandas the reference was recorded with, so its")
+            print("    build for this machine rounds differently and nothing here")
+            print("    can be installed to change it.  Compare the two hosts' runs")
+            print("    on VALUES with a tolerance, not on hashes.")
+
+    if new:
+        print("\n  *** THE REFERENCE IS OLDER THAN THESE PROBES ***")
+        for key, _want, got in new:
+            print("    %-24s here %s" % (key, got))
+        print("\n    The reference file holds no answer for them, so nothing")
+        print("    says whether this host matches there.  Re-record it on the")
+        print("    reference host (%s)." % h["record"])
+
     if lib:
         print("\n  *** PANDAS DTYPE CONTRACT DIFFERS ***")
         for key, want, got in lib:
@@ -435,7 +508,7 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
         print("    across two hosts.  Re-record it on one")
         print("    (%s)." % h["record"])
 
-    if not hard and not soft and not lib:
+    if not (hard or soft or lib or parse or new):
         print("\n  ALL PROBES MATCH.  Cell hashes computed on this host are")
         print("  directly comparable with the ones committed in %s." % h["hashes_doc"])
         return 0
