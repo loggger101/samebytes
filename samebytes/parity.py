@@ -76,7 +76,7 @@ _PY = "py" if os.name == "nt" else os.path.basename(sys.executable)
 DEFAULT_REFERENCE = "platform_reference.json"
 
 # The four project-specific phrases the report prints.  A wrapper passes its
-# own (economicspace names `verify.py baseline` and CLAUDE.md); these defaults
+# own (spacemission names `verify.py baseline` and CLAUDE.md); these defaults
 # name this package's commands.
 #   rebaseline      what re-takes a baseline on this host
 #   record          what re-records the reference, in the pandas advice
@@ -101,7 +101,7 @@ def _hash_floats(values) -> str:
     `struct.pack` rather than `repr` because this has to be sensitive to the
     last bit and nothing else: repr would compare correctly today and hide a
     difference the moment anything reformatted it.  Sixteen digits to match the
-    width economicspace's `verify.py` and every release note already quote.
+    width spacemission's `verify.py` and every release note already quote.
     The one implementation is `frames.float_hash`.
     """
     return float_hash(values, 16)
@@ -179,10 +179,10 @@ def probe_csv() -> dict:
     `lineterminator` is checked against CRLF explicitly rather than against
     `os.linesep`, because the point is that it must NOT follow the platform.
 
-    The round trip is `float_precision="round_trip"`, which `verify.py` depends
-    on absolutely: the default C parser is fast and NOT correctly rounded, and
-    reading a baseline without it reports 64 of 139 columns as differing while
-    every file hashes identical.
+    The round trip is `float_precision="round_trip"`, which spacemission's
+    `verify.py` depends on absolutely: the default C parser is fast and NOT
+    correctly rounded, and reading a baseline without it reports 64 of 139
+    columns as differing while every file hashes identical.
     """
     import pandas as pd
     df = pd.DataFrame({
@@ -252,10 +252,10 @@ def probe_pandas_dtypes() -> dict:
 def probe_spawn() -> dict:
     """A `spawn` pool must start and a worker must see what the parent sees.
 
-    This is the cheap version of `verify.py` check 3.  It does not touch the
-    pipeline; it only proves the platform can do the thing the pipeline asks
-    for, because `mp.get_context("spawn")` on Linux is a supported but not
-    DEFAULT context, and a container with no writable /dev/shm fails it.
+    This is the cheap version of spacemission's `verify.py` check 3.  It does
+    not touch the pipeline; it only proves the platform can do the thing the
+    pipeline asks for, because `mp.get_context("spawn")` on Linux is a supported
+    but not DEFAULT context, and a container with no writable /dev/shm fails it.
     """
     import multiprocessing as mp
     try:
