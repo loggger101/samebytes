@@ -27,12 +27,12 @@ all are silent:
      ranking.  This one CANNOT be fixed, only measured, which is what this
      file is for.
 
-  3. `pandas.read_csv` with no `float_precision` read some decimals a few
-     units in the last place off until pandas 3.1, which reads every one
-     correctly rounded.  A pipeline that loads its tables that way gets other
-     inputs from the same file, so other results: 60 columns of an
-     economicspace cell, by at most 5e-13.  The remedy is the pandas the
-     numbers were measured with.
+  3. `pandas.read_csv` with no `float_precision` read some decimals off in
+     the last bits until pandas 3.1, which reads every one correctly rounded.
+     A pipeline that loads its tables that way gets other inputs from the
+     same file, so other results: 60 columns of an economicspace cell, by at
+     most 5e-13.  The remedy is the pandas the numbers were measured with,
+     except on an arm64 Mac, whose build of the old reader rounds a third way.
 
 The probe ARGUMENT RANGES are that model's own (see each probe), and they are
 kept exactly as recorded: a reference file is only comparable with the probe
@@ -222,7 +222,10 @@ def probe_parse() -> dict:
 
     The text is `repr` of two pinned grids, up to 17 digits a value, over the
     size of a fraction and of a price.  On pandas before 3.1 a quarter of them
-    (268 of 1,024) come back off by a few units in the last place.
+    (268 of 1,024) come back off, mostly by one unit in the last place and at
+    worst by 202, on a small value: 3e-14 of it.  Windows and Linux agree on
+    all of them, x86-64 and arm64 alike; an arm64 Mac does not (measured on
+    pandas 3.0.5, 2026-12-25).
     """
     import io as _io
 
@@ -383,8 +386,10 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
                         ACROSS hosts; within one host they stay exact.
       parse.*           how the installed pandas reads a decimal.  It MOVES
                         FLOATS, so hashes stop being comparable, and unlike
-                        libm it has a remedy: install the pandas the reference
-                        was recorded with.
+                        libm it usually has a remedy: install the pandas the
+                        reference was recorded with.  When that is the one
+                        installed, its build for this machine differs and
+                        there is none.
       pandas.*          a property of the installed pandas, which no edit
                         here will change either -- but unlike libm it moves
                         no float, so a run can hash MATCH and still behave
@@ -463,12 +468,19 @@ def report(now: dict, ref: dict, hints: dict = None) -> int:
         for key, want, got in parse:
             print("    %-24s reference %-18s got %s" % (key, want, got))
         print("\n    `read_csv` turns the same text into other floats here than on")
-        print("    the reference host: pandas 3.1 changed its default reader.")
-        print("    Code that loads its tables that way starts from other inputs,")
-        print("    so its results move in the last digits and no recorded hash is")
-        print("    reproduced.  Nothing is wrong with the code or the data.")
-        print("    Install the pandas the reference was recorded with (%s)."
-              % ref["host"].get("pandas"))
+        print("    the reference host.  Code that loads its tables that way starts")
+        print("    from other inputs, so its results move in the last digits and")
+        print("    no recorded hash is reproduced.  Nothing is wrong with the code")
+        print("    or the data.")
+        theirs = ref["host"].get("pandas")
+        if now["host"].get("pandas") != theirs:
+            print("    pandas 3.1 changed its default reader: install the pandas")
+            print("    the reference was recorded with (%s)." % theirs)
+        else:
+            print("    This is the pandas the reference was recorded with, so its")
+            print("    build for this machine rounds differently and nothing here")
+            print("    can be installed to change it.  Compare the two hosts' runs")
+            print("    on VALUES with a tolerance, not on hashes.")
 
     if new:
         print("\n  *** THE REFERENCE IS OLDER THAN THESE PROBES ***")

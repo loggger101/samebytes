@@ -102,15 +102,22 @@ def test_csv_or_spawn_difference_is_broken(now, capsys):
     assert rc == 1 and "BROKEN" in out
 
 
-# `probe_parse` on pandas 2.3.3 and 3.0.5, and on 3.1.2: measured on Windows.
+# `probe_parse` before pandas 3.1 and from it: Windows and Linux, x86-64 and
+# arm64 alike.  An arm64 Mac's build of the old reader rounds a third way.
 OLD_READER, ROUNDED = "bac3a8fa46a92f50", "e66e8154b461d237"
+OLD_READER_ON_AN_ARM_MAC = "a4fc970df2f7085a"
 
 
-def test_the_default_reader_is_one_of_the_two_recorded(now):
-    """What each generation of pandas makes of the text, so a third is noticed."""
+def test_the_default_reader_is_one_of_those_recorded(now):
+    """What each generation of pandas makes of the text, so another is noticed."""
+    import platform
+
     import pandas as pd
-    before = tuple(map(int, pd.__version__.split(".")[:2])) < (3, 1)
-    assert now["parse"]["default"] == (OLD_READER if before else ROUNDED)
+    want = ROUNDED
+    if tuple(map(int, pd.__version__.split(".")[:2])) < (3, 1):
+        arm_mac = (platform.system(), platform.machine()) == ("Darwin", "arm64")
+        want = OLD_READER_ON_AN_ARM_MAC if arm_mac else OLD_READER
+    assert now["parse"]["default"] == want
 
 
 @pytest.mark.filterwarnings("ignore:The 'float_precision'")
@@ -128,11 +135,18 @@ def test_the_probe_tells_a_correctly_rounded_reader(monkeypatch):
 
 def test_another_decimal_reader_moves_floats_and_says_the_remedy(now, capsys):
     """Its own bucket: not a defect, not the dtype one that says no float moves."""
-    ref = _with(_with(now, "parse.default", "0" * 16), "host.pandas", "3.0.5")
+    ref = _with(_with(now, "parse.default", "0" * 16), "host.pandas", "9.9.9")
     rc, out = _report(now, ref, capsys)
     assert rc == 1 and "READS DECIMALS DIFFERENTLY" in out
-    assert "recorded with (3.0.5)" in out
+    assert "recorded with (9.9.9)" in out and "tolerance" not in out
     assert "BROKEN" not in out and "moves no float" not in out
+
+
+def test_the_same_pandas_reading_otherwise_is_the_hosts(now, capsys):
+    """An arm64 Mac: installing the pandas it already has is no remedy."""
+    rc, out = _report(now, _with(now, "parse.default", "0" * 16), capsys)
+    assert rc == 1 and "READS DECIMALS DIFFERENTLY" in out
+    assert "install the pandas" not in out and "with a tolerance" in out
 
 
 def test_a_probe_the_reference_lacks_is_never_a_match(now, capsys):
