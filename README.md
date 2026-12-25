@@ -12,7 +12,7 @@ without anything raising, and a check for each:
   `git hash-object` and reports every file whose content disagrees with the
   index while git calls it unchanged.
 - **`parity`**: can this host reproduce numbers committed elsewhere, bit for
-  bit? It records a reference of libm, numpy, CSV, pandas-dtype and
+  bit? It records a reference of libm, numpy, CSV, decimal-reading, pandas-dtype and
   process-spawn probes on one host, and on another says which differ and what
   that means: a defect, a host property, or a library version.
 - **`frames`**: are two runs of a pandas pipeline the same? A hash over a
@@ -48,7 +48,7 @@ repository carries the history of the files it came from.
 ## Install
 
 ```bash
-pip install "samebytes @ git+https://github.com/loggger101/samebytes@v0.5.0"
+pip install "samebytes @ git+https://github.com/loggger101/samebytes@v0.6.0"
 ```
 
 ## Use
@@ -239,6 +239,12 @@ Each of these was a real failure, and each has a test that plants it:
   every baseline was taken on the other, and nothing recorded which.
 - **A pandas version is never reported as a defect.** `str_dtype` reads
   `object` on pandas 2 and `str` on 3; it gets its own bucket.
+- **A probe asks what the pipeline does, not what is safest.** The CSV probe
+  read with the round-trip parser, on which every pandas agrees, so it passed
+  a host on pandas 3.1 whose every default read had changed. `parse.default`
+  reads the way a loader does.
+- **A probe the reference lacks is never a match, and never a defect.** It is
+  reported as an old reference, with how to re-record it.
 - **The probe grids are pinned**: a reference is only comparable with the
   probe set that recorded it.
 - **The hook is sh, and copied into each repository.** A Python hook that

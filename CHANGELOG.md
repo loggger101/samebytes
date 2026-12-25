@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.6.0 (2026-12-25)
+
+A parity probe for how pandas reads a decimal, which every version before this
+one missed. **The probe set changed, so a reference recorded earlier is
+incomplete: re-record it on the reference host.** No earlier probe, hash or
+finding changes.
+
+- **`parse.default`** (`parity.probe_parse`): `read_csv` with no
+  `float_precision`, over two new pinned grids. pandas 3.1 made its default
+  reader correctly rounded; before it, 268 of the 1,024 values come back a few
+  units in the last place off. `csv.float_round_trip` cannot see that, because
+  it asks for the parser every version agrees on, so `parity` printed ALL
+  PROBES MATCH on a pandas 3.1 host where 60 columns of an economicspace cell
+  had moved, by at most 5e-13.
+- **A fifth bucket in the report, `PANDAS READS DECIMALS DIFFERENTLY`.** It
+  moves floats, unlike the dtype bucket, and it has a remedy, unlike libm:
+  install the pandas the reference was recorded with, which it names.
+- **A probe the reference has no answer for is `not in the reference`**, under
+  its own heading with how to re-record, and exits 1. It was reported as a
+  DIFFER under BROKEN, which calls an old file a defect.
+
+Proved: 4 new tests. The probe gives `bac3a8fa46a92f50` on pandas 2.3.3 and
+3.0.5 and `e66e8154b461d237`, the hash of the correctly rounded values, on
+3.1.2.
+
 ## v0.5.0 (2026-10-27)
 
 A pin check and a config-help reader, each a rule two or more consumers had

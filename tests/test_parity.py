@@ -16,7 +16,7 @@ def now():
 
 def test_collect_has_every_probe(now):
     """The probe set a reference file is keyed by."""
-    assert set(now) == {"libm", "numpy", "csv", "pandas", "spawn", "host"}
+    assert set(now) == {"libm", "numpy", "csv", "parse", "pandas", "spawn", "host"}
     assert now["csv"]["crlf"] is True and now["csv"]["float_round_trip"] is True
     assert now["spawn"]["ok"] is True, now["spawn"]
 
@@ -34,6 +34,7 @@ def test_probe_grids_are_pinned(monkeypatch):
     monkeypatch.setattr(parity, "_grid", lambda *a: calls.append(a) or real(*a))
     parity.probe_libm()
     parity.probe_numpy()
+    parity.probe_parse()
     monkeypatch.setattr(parity, "_grid", real)
     grids = {
         (0.05, 8.0, 512): "438c72aef619a2ef",
@@ -43,6 +44,8 @@ def test_probe_grids_are_pinned(monkeypatch):
         (0.1, 1e6, 512): "d0af3677bc4a88ea",
         (-2.0, 35.0, 512): "6a89a5088c755f43",
         (100.0, 20000.0, 512): "7f3e28d1c86c71de",
+        (0.001, 1.0, 512): "0433b8c9aca076ca",
+        (1.0, 50000.0, 512): "e4748558bb4b2ba8",
     }
     assert sorted(set(calls)) == sorted(grids)
     got = {k: parity._hash_floats(parity._grid(*k)) for k in grids}
@@ -97,6 +100,49 @@ def test_csv_or_spawn_difference_is_broken(now, capsys):
     """The two things a project controls: a difference there is a defect."""
     rc, out = _report(now, _with(now, "csv.crlf", False), capsys)
     assert rc == 1 and "BROKEN" in out
+
+
+# `probe_parse` on pandas 2.3.3 and 3.0.5, and on 3.1.2: measured on Windows.
+OLD_READER, ROUNDED = "bac3a8fa46a92f50", "e66e8154b461d237"
+
+
+def test_the_default_reader_is_one_of_the_two_recorded(now):
+    """What each generation of pandas makes of the text, so a third is noticed."""
+    import pandas as pd
+    before = tuple(map(int, pd.__version__.split(".")[:2])) < (3, 1)
+    assert now["parse"]["default"] == (OLD_READER if before else ROUNDED)
+
+
+@pytest.mark.filterwarnings("ignore:The 'float_precision'")
+def test_the_probe_tells_a_correctly_rounded_reader(monkeypatch):
+    """pandas 3.1's reader, on any pandas, gives the correctly rounded hash."""
+    import functools
+
+    import pandas as pd
+    monkeypatch.setattr(pd, "read_csv", functools.partial(
+        pd.read_csv, float_precision="round_trip"))
+    assert parity.probe_parse()["default"] == ROUNDED
+    text = parity._grid(0.001, 1.0, 512) + parity._grid(1.0, 50000.0, 512)
+    assert parity._hash_floats(text) == ROUNDED != OLD_READER
+
+
+def test_another_decimal_reader_moves_floats_and_says_the_remedy(now, capsys):
+    """Its own bucket: not a defect, not the dtype one that says no float moves."""
+    ref = _with(_with(now, "parse.default", "0" * 16), "host.pandas", "3.0.5")
+    rc, out = _report(now, ref, capsys)
+    assert rc == 1 and "READS DECIMALS DIFFERENTLY" in out
+    assert "recorded with (3.0.5)" in out
+    assert "BROKEN" not in out and "moves no float" not in out
+
+
+def test_a_probe_the_reference_lacks_is_never_a_match(now, capsys):
+    """A reference from before a probe: named, with how to re-record, and exit 1."""
+    ref = copy.deepcopy(now)
+    del ref["parse"]
+    rc, out = _report(now, ref, capsys, {"record": "py platform_check.py --record"})
+    assert rc == 1 and "ALL PROBES MATCH" not in out and "BROKEN" not in out
+    assert "OLDER THAN THESE PROBES" in out and "not in the reference" in out
+    assert "(py platform_check.py --record)" in out
 
 
 def test_host_facts_are_never_compared(now, capsys):
